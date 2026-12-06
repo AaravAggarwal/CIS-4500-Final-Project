@@ -1,75 +1,213 @@
-import { useEffect, useState } from 'react';
-import { Container, Divider, Link } from '@mui/material';
-import { NavLink } from 'react-router-dom';
+import { useState } from 'react';
+import {
+  Alert,
+  Box,
+  Button,
+  Container,
+  Divider,
+  FormControl,
+  Grid,
+  InputLabel,
+  MenuItem,
+  Select,
+  Slider,
+  Stack,
+  TextField,
+  Typography,
+} from '@mui/material';
+import { DataGrid } from '@mui/x-data-grid';
+import { NavLink, useNavigate } from 'react-router-dom';
 
-import LazyTable from '../components/LazyTable';
-import SongCard from '../components/SongCard';
-import config from '../config.json';
+import {
+  API_BASE,
+  US_STATES,
+  formatCurrency,
+  formatNumber,
+  isValidZip,
+  unwrapRows,
+} from '../helpers/formatter';
 
 export default function HomePage() {
-  // We use the setState hook to persist information across renders (such as the result of our API calls)
-  const [songOfTheDay, setSongOfTheDay] = useState({});
-  // TODO (TASK 14): add a state variable to store the app author (default to '')
+  const navigate = useNavigate();
 
-  const [selectedSongId, setSelectedSongId] = useState(null);
+  const [zipInput, setZipInput] = useState('');
+  const [stateCode, setStateCode] = useState('PA');
+  const [maxHomeValue, setMaxHomeValue] = useState(500000);
+  const [minRating, setMinRating] = useState(60);
 
-  // The useEffect hook by default runs the provided callback after every render
-  // The second (optional) argument, [], is the dependency array which signals
-  // to the hook to only run the provided callback if the value of the dependency array
-  // changes from the previous render. In this case, an empty array means the callback
-  // will only run on the very first render.
-  useEffect(() => {
-    // Fetch request to get the song of the day. Fetch runs asynchronously.
-    // The .then() method is called when the fetch request is complete
-    // and proceeds to convert the result to a JSON which is finally placed in state.
-    fetch(`http://${config.server_host}:${config.server_port}/random`)
-      .then(res => res.json())
-      .then(resJson => setSongOfTheDay(resJson));
+  const [rows, setRows] = useState([]);
+  const [pageSize, setPageSize] = useState(10);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
 
-    // TODO (TASK 15): add a fetch call to get the app author (name not pennkey) and store the name field in the state variable
-  }, []);
+  const handleZipJump = (e) => {
+    e.preventDefault();
+    const zip = zipInput.trim();
+    if (!isValidZip(zip)) {
+      setError('Please enter a valid 5-digit ZIP code.');
+      return;
+    }
+    setError('');
+    navigate(`/zip/${zip}`);
+  };
 
-  // Here, we define the columns of the "Top Songs" table. The songColumns variable is an array (in order)
-  // of objects with each object representing a column. Each object has a "field" property representing
-  // what data field to display from the raw data, "headerName" property representing the column label,
-  // and an optional renderCell property which given a row returns a custom JSX element to display in the cell.
-  const songColumns = [
+  const handleSearch = async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const params = new URLSearchParams({
+        state: stateCode,
+        maxHomeValue: String(maxHomeValue),
+        minRating: String(minRating),
+      });
+      const res = await fetch(`${API_BASE}/schools/search?${params.toString()}`);
+      if (!res.ok) throw new Error(`Request failed (${res.status})`);
+      const json = await res.json();
+      const data = unwrapRows(json).map((row, idx) => ({
+        id: row.nces_sch_id || `${row.zip_code}-${row.name}-${idx}`,
+        name: row.name,
+        zip_code: row.zip_code,
+        state: row.state,
+        home_value: row.home_value !== null ? Number(row.home_value) : null,
+        rating: row.rating ?? row.school_ratings ?? null,
+        nces_sch_id: row.nces_sch_id || null,
+      }));
+      setRows(data);
+    } catch (err) {
+      setError(err.message || 'Failed to fetch schools.');
+      setRows([]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const columns = [
     {
-      field: 'title',
-      headerName: 'Song Title',
-      renderCell: (row) => <Link component='button' onClick={() => setSelectedSongId(row.song_id)}>{row.title}</Link> // A Link component is used just for formatting purposes
+      field: 'name',
+      headerName: 'School Name',
+      flex: 1.5,
+      minWidth: 220,
+      renderCell: (params) =>
+        params.row.nces_sch_id ? (
+          <NavLink to={`/school/${params.row.nces_sch_id}`} state={{ name: params.row.name, zip_code: params.row.zip_code }}>
+            {params.value}
+          </NavLink>
+        ) : (
+          params.value
+        ),
     },
     {
-      field: 'album',
-      headerName: 'Album Title',
-      renderCell: (row) => <NavLink to={`/albums/${row.album_id}`}>{row.album}</NavLink> // A NavLink component is used to create a link to the album page
+      field: 'zip_code',
+      headerName: 'ZIP Code',
+      width: 110,
+      renderCell: (params) => <NavLink to={`/zip/${params.value}`}>{params.value}</NavLink>,
+    },
+    { field: 'state', headerName: 'State', width: 80 },
+    {
+      field: 'home_value',
+      headerName: 'Home Value',
+      width: 140,
+      valueFormatter: ({ value }) => formatCurrency(value),
     },
     {
-      field: 'plays',
-      headerName: 'Plays'
+      field: 'rating',
+      headerName: 'School Rating',
+      width: 130,
+      valueFormatter: ({ value }) => formatNumber(value),
     },
   ];
 
-  // TODO (TASK 16): define the columns for the top albums (schema is Album Title, Plays), where Album Title is a link to the album page
-  // Hint: this should be very similar to songColumns defined above, but has 2 columns instead of 3
-  // Hint: recall the schema for an album is different from that of a song (see the API docs for /top_albums). How does that impact the "field" parameter and the "renderCell" function for the album title column?
-  const albumColumns = [
-
-  ]
-
   return (
-    <Container>
-      {/* SongCard is a custom component that we made. selectedSongId && <SongCard .../> makes use of short-circuit logic to only render the SongCard if a non-null song is selected */}
-      {selectedSongId && <SongCard songId={selectedSongId} handleClose={() => setSelectedSongId(null)} />}
-      <h2>Check out your song of the day:&nbsp;
-        <Link component='button' onClick={() => setSelectedSongId(songOfTheDay.song_id)}>{songOfTheDay.title}</Link>
-      </h2>
-      <Divider />
-      <h2>Top Songs</h2>
-      <LazyTable route={`http://${config.server_host}:${config.server_port}/top_songs`} columns={songColumns} />
-      <Divider />
-      {/* TODO (TASK 17): add a h2 heading, LazyTable, and divider for top albums. Set the LazyTable's props for defaultPageSize to 5 and rowsPerPageOptions to [5, 10] */}
-      {/* TODO (TASK 18): add a paragraph (<p></p>) that displays “Created by [name]” using the name state stored from TASK 13/TASK 14 */}
+    <Container maxWidth="lg" sx={{ py: 4 }}>
+      <Typography variant="h4" gutterBottom fontWeight={700}>
+        Explore Schools &amp; Home Values
+      </Typography>
+      <Typography variant="body1" color="text.secondary" sx={{ mb: 3 }}>
+        Search public schools by state, maximum home value budget, and minimum rating — or jump directly to a ZIP code.
+      </Typography>
+
+      {/* Quick ZIP Jump */}
+      <Stack component="form" onSubmit={handleZipJump} direction="row" spacing={2} sx={{ mb: 3 }}>
+        <TextField
+          size="small"
+          label="Jump to ZIP Code"
+          placeholder="e.g. 19104"
+          value={zipInput}
+          onChange={(e) => setZipInput(e.target.value.replace(/[^\d]/g, '').slice(0, 5))}
+          inputProps={{ maxLength: 5 }}
+        />
+        <Button type="submit" variant="outlined">
+          View ZIP
+        </Button>
+      </Stack>
+
+      <Divider sx={{ mb: 3 }} />
+
+      {/* Search Filters (Route 2: /schools/search) */}
+      <Grid container spacing={3} alignItems="center" sx={{ mb: 3 }}>
+        <Grid item xs={12} sm={3}>
+          <FormControl fullWidth size="small">
+            <InputLabel>State</InputLabel>
+            <Select value={stateCode} label="State" onChange={(e) => setStateCode(e.target.value)}>
+              {US_STATES.map((st) => (
+                <MenuItem key={st} value={st}>
+                  {st}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+        </Grid>
+
+        <Grid item xs={12} sm={4}>
+          <Typography variant="body2">Max Home Value: {formatCurrency(maxHomeValue)}</Typography>
+          <Slider
+            value={maxHomeValue}
+            min={100000}
+            max={2000000}
+            step={25000}
+            onChange={(_, val) => setMaxHomeValue(val)}
+            valueLabelDisplay="auto"
+            valueLabelFormat={(v) => formatCurrency(v)}
+          />
+        </Grid>
+
+        <Grid item xs={12} sm={3}>
+          <Typography variant="body2">Min School Rating: {minRating}</Typography>
+          <Slider
+            value={minRating}
+            min={0}
+            max={100}
+            step={5}
+            onChange={(_, val) => setMinRating(val)}
+            valueLabelDisplay="auto"
+          />
+        </Grid>
+
+        <Grid item xs={12} sm={2}>
+          <Button fullWidth variant="contained" onClick={handleSearch} disabled={loading}>
+            {loading ? 'Loading...' : 'Search'}
+          </Button>
+        </Grid>
+      </Grid>
+
+      {error && (
+        <Alert severity="error" sx={{ mb: 2 }}>
+          {error}
+        </Alert>
+      )}
+
+      <Box sx={{ width: '100%' }}>
+        <DataGrid
+          rows={rows}
+          columns={columns}
+          loading={loading}
+          pageSize={pageSize}
+          onPageSizeChange={(newSize) => setPageSize(newSize)}
+          rowsPerPageOptions={[10, 25, 50]}
+          autoHeight
+          disableSelectionOnClick
+        />
+      </Box>
     </Container>
   );
-};
+}
