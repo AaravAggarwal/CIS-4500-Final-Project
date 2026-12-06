@@ -1,44 +1,40 @@
-import { AppBar, Container, Toolbar, Typography } from '@mui/material'
+import { AppBar, Container, Toolbar, Typography } from '@mui/material';
 import { NavLink } from 'react-router-dom';
 
-// The hyperlinks in the NavBar contain a lot of repeated formatting code so a
-// helper component NavText local to the file is defined to prevent repeated code.
 function NavText({ href, text, isMain }) {
   return (
     <Typography
-      variant={isMain ? 'h5' : 'h7'}
+      variant={isMain ? 'h6' : 'body1'}
       noWrap
-      style={{
-        marginRight: '30px',
-        fontFamily: 'monospace',
-        fontWeight: 700,
-        letterSpacing: '.3rem',
+      sx={{
+        mr: 4,
+        fontWeight: isMain ? 700 : 500,
+        letterSpacing: isMain ? '.12rem' : '.04rem',
       }}
     >
       <NavLink
         to={href}
-        style={{
+        style={({ isActive }) => ({
           color: 'inherit',
-          textDecoration: 'none',
-        }}
+          textDecoration: isActive && !isMain ? 'underline' : 'none',
+        })}
       >
         {text}
       </NavLink>
     </Typography>
-  )
+  );
 }
 
-// Here, we define the NavBar. Note that we heavily leverage MUI components
-// to make the component look nice. Feel free to try changing the formatting
-// props to how it changes the look of the component.
 export default function NavBar() {
   return (
-    <AppBar position='static'>
-      <Container maxWidth='xl'>
+    <AppBar position="static">
+      <Container maxWidth="xl">
         <Toolbar disableGutters>
-          <NavText href='/' text='SWIFTIFY' isMain />
-          <NavText href='/albums' text='ALBUMS' />
-          <NavText href='/songs' text='SONGS' />
+          <NavText href="/" text="HOMEGRADE" isMain />
+          <NavText href="/" text="Explore" />
+          <NavText href="/zip" text="ZIP Lookup" />
+          <NavText href="/compare" text="Compare ZIPs" />
+          <NavText href="/leaderboards" text="Leaderboards" />
         </Toolbar>
       </Container>
     </AppBar>
