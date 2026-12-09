@@ -1,22 +1,27 @@
 const { Pool, types } = require('pg');
-const config = require('./config.json')
+const config = require('./config');
 
 // Override the default parsing for BIGINT (PostgreSQL type ID 20)
 types.setTypeParser(20, val => parseInt(val, 10)); //DO NOT DELETE THIS
+// PostgreSQL returns NUMERIC values as strings by default. API consumers expect numbers.
+types.setTypeParser(1700, val => parseFloat(val));
+// Keep DATE values stable as YYYY-MM-DD strings instead of applying a local timezone.
+types.setTypeParser(1082, val => val);
 
-// Create PostgreSQL connection using database credentials provided in config.json
-// Do not edit. If the connection fails, make sure to check that config.json is filled out correctly
-const connection = new Pool({
-  host: config.rds_host,
-  user: config.rds_user,
-  password: config.rds_password,
-  port: config.rds_port,
-  database: config.rds_db,
-  ssl: {
-    rejectUnauthorized: false,
-  },
+// Credentials are supplied through environment variables and never committed.
+const connection = new Pool(config.database);
+
+connection.on('error', (err) => {
+  console.error('Unexpected PostgreSQL pool error:', err);
 });
-connection.connect((err) => err && console.log(err));
+
+const checkDatabaseConnection = async () => {
+  await connection.query('SELECT 1');
+};
+
+const closeDatabaseConnection = async () => {
+  await connection.end();
+};
 
 /******************
  * WARM UP ROUTES *
@@ -182,6 +187,8 @@ const entrance_songs = async function(req, res) {
 }
 
 module.exports = {
+  checkDatabaseConnection,
+  closeDatabaseConnection,
   author,
   random,
   song,
