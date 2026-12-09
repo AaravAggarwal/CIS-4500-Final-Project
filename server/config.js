@@ -1,5 +1,18 @@
 const defaults = require('./config.json');
 
+const loadLocalCredentials = () => {
+  try {
+    return require('./credentials.json');
+  } catch (err) {
+    if (err.code === 'MODULE_NOT_FOUND') {
+      return {};
+    }
+    throw err;
+  }
+};
+
+const credentials = loadLocalCredentials();
+
 const firstConfiguredValue = (...values) => values.find((value) => (
   value !== undefined && value !== null && value !== ''
 ));
@@ -52,16 +65,37 @@ const rejectUnauthorized = parseBoolean(
 );
 
 const database = Object.freeze({
-  host: firstConfiguredValue(process.env.RDS_HOST, process.env.PGHOST),
+  host: firstConfiguredValue(
+    process.env.RDS_HOST,
+    process.env.PGHOST,
+    credentials.rds_host,
+  ),
   port: parseInteger(
-    firstConfiguredValue(process.env.RDS_PORT, process.env.PGPORT, defaults.rds_port),
+    firstConfiguredValue(
+      process.env.RDS_PORT,
+      process.env.PGPORT,
+      credentials.rds_port,
+      defaults.rds_port,
+    ),
     'RDS_PORT',
     1,
     65535,
   ),
-  user: firstConfiguredValue(process.env.RDS_USER, process.env.PGUSER),
-  password: firstConfiguredValue(process.env.RDS_PASSWORD, process.env.PGPASSWORD),
-  database: firstConfiguredValue(process.env.RDS_DB, process.env.PGDATABASE),
+  user: firstConfiguredValue(
+    process.env.RDS_USER,
+    process.env.PGUSER,
+    credentials.rds_user,
+  ),
+  password: firstConfiguredValue(
+    process.env.RDS_PASSWORD,
+    process.env.PGPASSWORD,
+    credentials.rds_password,
+  ),
+  database: firstConfiguredValue(
+    process.env.RDS_DB,
+    process.env.PGDATABASE,
+    credentials.rds_db,
+  ),
   ssl: sslEnabled ? { rejectUnauthorized } : false,
   max: parseInteger(
     firstConfiguredValue(process.env.RDS_POOL_MAX, defaults.rds_pool_max),
@@ -85,18 +119,19 @@ const database = Object.freeze({
 
 const validateDatabaseConfig = (databaseConfig = database) => {
   const requiredValues = [
-    ['RDS_HOST or PGHOST', databaseConfig.host],
-    ['RDS_USER or PGUSER', databaseConfig.user],
-    ['RDS_PASSWORD or PGPASSWORD', databaseConfig.password],
-    ['RDS_DB or PGDATABASE', databaseConfig.database],
+    ['rds_host', databaseConfig.host],
+    ['rds_user', databaseConfig.user],
+    ['rds_password', databaseConfig.password],
+    ['rds_db', databaseConfig.database],
   ];
-  const missingVariables = requiredValues
+  const missingSettings = requiredValues
     .filter(([, value]) => value === undefined || value === null || value === '')
     .map(([name]) => name);
 
-  if (missingVariables.length > 0) {
+  if (missingSettings.length > 0) {
     throw new Error(
-      `Missing required database environment variables: ${missingVariables.join(', ')}`,
+      `Missing required database settings: ${missingSettings.join(', ')}. `
+      + 'Add them to server/credentials.json or provide RDS_/PG environment variables.',
     );
   }
 
