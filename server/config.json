@@ -1,11 +1,5 @@
 {
   "server_host": "localhost",
   "server_port": 8080,
-  "cors_origin": "http://localhost:5173",
-  "rds_port": 5432,
-  "rds_ssl": true,
-  "rds_ssl_reject_unauthorized": false,
-  "rds_pool_max": 10,
-  "rds_idle_timeout_ms": 30000,
-  "rds_connection_timeout_ms": 10000
+  "rds_port": 5432
 }
