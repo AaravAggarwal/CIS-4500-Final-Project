@@ -89,6 +89,35 @@ const searchSchools = async function(req, res) {
   }
 };
 
+// Route 3: Highest-rated schools within a housing budget.
+const bestSchools = async function(req, res) {
+  const maxHomeValue = parseNonNegativeNumber(req.query.maxHomeValue);
+
+  if (maxHomeValue === null) {
+    return sendBadRequest(res);
+  }
+
+  try {
+    const data = await connection.query(`
+      SELECT s.name, s.zip_code,
+             h.zillow_home_value_index AS home_value,
+             r.rating AS school_ratings
+      FROM schools s
+      JOIN home_values h ON h.zip_code = s.zip_code
+      JOIN school_ratings r ON r.nces_sch_id = s.nces_sch_id
+      WHERE h.zillow_home_value_index <= $1
+        AND h.observation_date = (SELECT MAX(observation_date) FROM home_values)
+        AND r.school_year = (SELECT MAX(school_year) FROM school_ratings)
+      ORDER BY r.rating DESC
+      LIMIT 50
+    `, [maxHomeValue]);
+
+    return res.json({ data: data.rows });
+  } catch (err) {
+    return sendServerError(res, err);
+  }
+};
+
 // Route 4: Compare two ZIP codes using their latest home and school data.
 const zipcodes = async function(req, res) {
   const { zip1, zip2 } = req.query;
@@ -222,6 +251,133 @@ const getSchoolRatingHistory = async function(req, res) {
   }
 };
 
+// Route 6: Rank metro areas by their latest average school rating.
+const getTopMetroAreas = async function(req, res) {
+  try {
+    const data = await connection.query(`
+      WITH metro_home_values AS (
+        SELECT m.metro_area, COUNT(*) AS num_zips,
+               AVG(h.zillow_home_value_index) AS avg_home_value
+        FROM metro_areas m
+        JOIN home_values h ON h.zip_code = m.zip_code
+        WHERE h.observation_date = (SELECT MAX(observation_date) FROM home_values)
+        GROUP BY m.metro_area
+      ),
+      metro_ratings AS (
+        SELECT m.metro_area, AVG(r.rating) AS avg_rating
+        FROM metro_areas m
+        JOIN schools s ON s.zip_code = m.zip_code
+        JOIN school_ratings r ON r.nces_sch_id = s.nces_sch_id
+        WHERE r.school_year = (SELECT MAX(school_year) FROM school_ratings)
+          AND r.rating IS NOT NULL
+        GROUP BY m.metro_area
+        HAVING COUNT(*) >= 3
+      )
+      SELECT r.metro_area, COALESCE(h.num_zips, 0) AS num_zips,
+             ROUND(h.avg_home_value, 0) AS avg_home_value,
+             ROUND(r.avg_rating, 2) AS avg_rating
+      FROM metro_ratings r
+      LEFT JOIN metro_home_values h ON h.metro_area = r.metro_area
+      ORDER BY r.avg_rating DESC, r.metro_area
+    `);
+
+    return res.json(data.rows);
+  } catch (err) {
+    return sendServerError(res, err);
+  }
+};
+
+// Route 8: Highest-rated ZIP code or codes in each state.
+const getBestZipsByState = async function(req, res) {
+  try {
+    const data = await connection.query(`
+      WITH zip_scores AS (
+        SELECT z.state, z.zip_code, AVG(r.rating) AS avg_rating
+        FROM zip_codes z
+        JOIN schools s ON s.zip_code = z.zip_code
+        JOIN school_ratings r ON r.nces_sch_id = s.nces_sch_id
+        WHERE r.school_year = (SELECT MAX(school_year) FROM school_ratings)
+          AND r.rating IS NOT NULL
+        GROUP BY z.state, z.zip_code
+      ),
+      ranked_zips AS (
+        SELECT state, zip_code, avg_rating,
+               RANK() OVER (
+                 PARTITION BY state
+                 ORDER BY avg_rating DESC
+               ) AS place
+        FROM zip_scores
+      )
+      SELECT z.state, z.zip_code, ROUND(z.avg_rating, 2) AS avg_rating,
+             h.zillow_home_value_index AS home_value
+      FROM ranked_zips z
+      LEFT JOIN home_values h ON h.zip_code = z.zip_code
+        AND h.observation_date = (SELECT MAX(observation_date) FROM home_values)
+      WHERE z.place = 1
+      ORDER BY z.state, z.zip_code
+    `);
+
+    return res.json(data.rows);
+  } catch (err) {
+    return sendServerError(res, err);
+  }
+};
+
+// Route 9: ZIP codes whose rating exceeds their metro-area average.
+const getZipsBeatingMetroAvg = async function(req, res) {
+  try {
+    const data = await connection.query(`
+      SELECT m.metro_area, s.zip_code, ROUND(AVG(r.rating), 2) AS zip_avg
+      FROM metro_areas m
+      JOIN schools s ON s.zip_code = m.zip_code
+      JOIN school_ratings r ON r.nces_sch_id = s.nces_sch_id
+      WHERE r.school_year = (SELECT MAX(school_year) FROM school_ratings)
+      GROUP BY m.metro_area, s.zip_code
+      HAVING AVG(r.rating) > (
+        SELECT AVG(r2.rating)
+        FROM metro_areas m2
+        JOIN schools s2 ON s2.zip_code = m2.zip_code
+        JOIN school_ratings r2 ON r2.nces_sch_id = s2.nces_sch_id
+        WHERE m2.metro_area = m.metro_area
+          AND r2.school_year = (SELECT MAX(school_year) FROM school_ratings)
+      )
+      ORDER BY m.metro_area, AVG(r.rating) DESC, s.zip_code
+    `);
+
+    return res.json(data.rows);
+  } catch (err) {
+    return sendServerError(res, err);
+  }
+};
+
+// Route 10: Rank schools in one state by their latest rating.
+const getTopSchoolsByState = async function(req, res) {
+  const state = normalizeStateCode(req.query.state);
+
+  if (state === null) {
+    return sendBadRequest(res);
+  }
+
+  try {
+    const data = await connection.query(`
+      SELECT RANK() OVER (ORDER BY r.rating DESC) AS rank,
+             s.nces_sch_id, s.name, s.zip_code,
+             z.state, r.rating, r.school_year
+      FROM schools s
+      JOIN zip_codes z ON z.zip_code = s.zip_code
+      JOIN school_ratings r ON r.nces_sch_id = s.nces_sch_id
+      WHERE z.state = $1
+        AND r.school_year = (SELECT MAX(school_year) FROM school_ratings)
+        AND r.rating IS NOT NULL
+      ORDER BY r.rating DESC, s.nces_sch_id
+    `, [state]);
+
+    return res.json(data.rows);
+  } catch (err) {
+    return sendServerError(res, err);
+  }
+};
+
 module.exports = {
   connection,
   isValidZipCode,
@@ -232,8 +388,13 @@ module.exports = {
   sendBadRequest,
   sendServerError,
   searchSchools,
+  bestSchools,
   zipcodes,
   homeValueHistory,
   topRatedSchools,
   getSchoolRatingHistory,
+  getTopMetroAreas,
+  getBestZipsByState,
+  getZipsBeatingMetroAvg,
+  getTopSchoolsByState,
 };
