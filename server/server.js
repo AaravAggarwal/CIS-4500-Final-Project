@@ -7,6 +7,8 @@ const app = express();
 app.use(cors());
 
 app.get('/home-values/:zipCode/history', routes.homeValueHistory);
+app.get('/schools/search', routes.searchSchools);
+app.get('/api/zipcodes', routes.zipcodes);
 app.get('/api/schools/top-rated', routes.topRatedSchools);
 app.get('/api/schools/:nces_sch_id/history', routes.getSchoolRatingHistory);
 

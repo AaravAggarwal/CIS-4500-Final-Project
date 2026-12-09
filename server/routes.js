@@ -26,7 +26,12 @@ const normalizeStateCode = value => (
 );
 
 const parseNonNegativeNumber = value => {
-  if (value === undefined || value === null || value === '' || Array.isArray(value)) {
+  if (
+    value === undefined
+    || value === null
+    || Array.isArray(value)
+    || (typeof value === 'string' && value.trim() === '')
+  ) {
     return null;
   }
 
@@ -49,6 +54,76 @@ const sendBadRequest = res => res.status(400).json({});
 const sendServerError = (res, err) => {
   console.error(err);
   return res.status(500).json({});
+};
+
+// Route 2: Search for schools by state, housing budget, and minimum rating.
+const searchSchools = async function(req, res) {
+  const state = normalizeStateCode(req.query.state);
+  const maxHomeValue = parseNonNegativeNumber(req.query.maxHomeValue);
+  const minRating = parseNonNegativeNumber(req.query.minRating);
+
+  if (state === null || maxHomeValue === null || minRating === null) {
+    return sendBadRequest(res);
+  }
+
+  try {
+    const data = await connection.query(`
+      SELECT s.name, s.zip_code, z.state,
+             h.zillow_home_value_index AS home_value,
+             r.rating AS school_ratings
+      FROM schools s
+      JOIN zip_codes z ON z.zip_code = s.zip_code
+      JOIN home_values h ON h.zip_code = s.zip_code
+      JOIN school_ratings r ON r.nces_sch_id = s.nces_sch_id
+      WHERE z.state = $1
+        AND h.zillow_home_value_index <= $2
+        AND r.rating >= $3
+        AND h.observation_date = (SELECT MAX(observation_date) FROM home_values)
+        AND r.school_year = (SELECT MAX(school_year) FROM school_ratings)
+      ORDER BY r.rating DESC
+    `, [state, maxHomeValue, minRating]);
+
+    return res.json({ data: data.rows });
+  } catch (err) {
+    return sendServerError(res, err);
+  }
+};
+
+// Route 4: Compare two ZIP codes using their latest home and school data.
+const zipcodes = async function(req, res) {
+  const { zip1, zip2 } = req.query;
+
+  if (!areDistinctZipCodes(zip1, zip2)) {
+    return sendBadRequest(res);
+  }
+
+  try {
+    const data = await connection.query(`
+      WITH school_summary AS (
+        SELECT s.zip_code, COUNT(*) AS num_schools,
+               ROUND(AVG(r.rating), 2) AS avg_rating
+        FROM schools s
+        LEFT JOIN school_ratings r ON r.nces_sch_id = s.nces_sch_id
+          AND r.school_year = (SELECT MAX(school_year) FROM school_ratings)
+        WHERE s.zip_code IN ($1, $2)
+        GROUP BY s.zip_code
+      )
+      SELECT z.zip_code, z.state,
+             h.zillow_home_value_index AS home_value,
+             COALESCE(s.num_schools, 0) AS num_schools,
+             s.avg_rating
+      FROM zip_codes z
+      LEFT JOIN home_values h ON h.zip_code = z.zip_code
+        AND h.observation_date = (SELECT MAX(observation_date) FROM home_values)
+      LEFT JOIN school_summary s ON s.zip_code = z.zip_code
+      WHERE z.zip_code IN ($1, $2)
+      ORDER BY CASE WHEN z.zip_code = $1 THEN 0 ELSE 1 END
+    `, [zip1, zip2]);
+
+    return res.json(data.rows);
+  } catch (err) {
+    return sendServerError(res, err);
+  }
 };
 
 // Route 1: Home value history for one ZIP code.
@@ -156,6 +231,8 @@ module.exports = {
   areDistinctZipCodes,
   sendBadRequest,
   sendServerError,
+  searchSchools,
+  zipcodes,
   homeValueHistory,
   topRatedSchools,
   getSchoolRatingHistory,
