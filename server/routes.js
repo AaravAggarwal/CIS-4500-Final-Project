@@ -23,6 +23,56 @@ const closeDatabaseConnection = async () => {
   await connection.end();
 };
 
+/************************
+ * REQUEST VALIDATION   *
+ ************************/
+
+const ZIP_CODE_PATTERN = /^\d{5}$/;
+const STATE_CODE_PATTERN = /^[A-Za-z]{2}$/;
+const NCES_SCHOOL_ID_PATTERN = /^\d{12}$/;
+
+const isValidZipCode = (value) => (
+  typeof value === 'string' && ZIP_CODE_PATTERN.test(value)
+);
+
+const normalizeStateCode = (value) => (
+  typeof value === 'string' && STATE_CODE_PATTERN.test(value)
+    ? value.toUpperCase()
+    : null
+);
+
+const parseNonNegativeNumber = (value) => {
+  if (
+    (typeof value !== 'string' && typeof value !== 'number')
+    || (typeof value === 'string' && value.trim() === '')
+  ) {
+    return null;
+  }
+
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
+};
+
+const isValidNcesSchoolId = (value) => (
+  typeof value === 'string' && NCES_SCHOOL_ID_PATTERN.test(value)
+);
+
+const areDistinctZipCodes = (firstZip, secondZip) => (
+  isValidZipCode(firstZip)
+  && isValidZipCode(secondZip)
+  && firstZip !== secondZip
+);
+
+const sendBadRequest = (res) => res.status(400).json({});
+
+const validation = Object.freeze({
+  isValidZipCode,
+  normalizeStateCode,
+  parseNonNegativeNumber,
+  isValidNcesSchoolId,
+  areDistinctZipCodes,
+});
+
 /******************
  * WARM UP ROUTES *
  ******************/
@@ -189,6 +239,8 @@ const entrance_songs = async function(req, res) {
 module.exports = {
   checkDatabaseConnection,
   closeDatabaseConnection,
+  validation,
+  sendBadRequest,
   author,
   random,
   song,

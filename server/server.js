@@ -9,21 +9,40 @@ app.use(cors({
   origin: config.cors_origin,
 }));
 
+// Express 4 does not automatically forward rejected async handlers to error middleware.
+const asyncRoute = (handler) => (req, res, next) => {
+  Promise.resolve(handler(req, res, next)).catch(next);
+};
+
 // We use express to define our various API endpoints and
 // provide their handlers that we implemented in routes.js
-app.get('/author/:type', routes.author);
-app.get('/random', routes.random);
-app.get('/song/:song_id', routes.song);
-app.get('/album/:album_id', routes.album);
-app.get('/albums', routes.albums);
-app.get('/album_songs/:album_id', routes.album_songs);
-app.get('/top_songs', routes.top_songs);
-app.get('/top_albums', routes.top_albums);
-app.get('/search_songs', routes.search_songs);
-app.get('/playlist/entrance_songs', routes.entrance_songs);
+app.get('/author/:type', asyncRoute(routes.author));
+app.get('/random', asyncRoute(routes.random));
+app.get('/song/:song_id', asyncRoute(routes.song));
+app.get('/album/:album_id', asyncRoute(routes.album));
+app.get('/albums', asyncRoute(routes.albums));
+app.get('/album_songs/:album_id', asyncRoute(routes.album_songs));
+app.get('/top_songs', asyncRoute(routes.top_songs));
+app.get('/top_albums', asyncRoute(routes.top_albums));
+app.get('/search_songs', asyncRoute(routes.search_songs));
+app.get('/playlist/entrance_songs', asyncRoute(routes.entrance_songs));
 
 // The same data served through the Drizzle ORM, implemented in orm_routes.js
-app.get('/orm/top_albums', ormRoutes.orm_top_albums);
+app.get('/orm/top_albums', asyncRoute(ormRoutes.orm_top_albums));
+
+const notFoundHandler = (req, res) => res.status(404).json({});
+
+const apiErrorHandler = (err, req, res, next) => {
+  if (res.headersSent) {
+    return next(err);
+  }
+
+  console.error(`Request failed: ${req.method} ${req.originalUrl}`, err);
+  return res.status(500).json({});
+};
+
+app.use(notFoundHandler);
+app.use(apiErrorHandler);
 
 let httpServer;
 
@@ -72,5 +91,8 @@ if (require.main === module) {
 }
 
 module.exports = app;
+module.exports.asyncRoute = asyncRoute;
+module.exports.notFoundHandler = notFoundHandler;
+module.exports.apiErrorHandler = apiErrorHandler;
 module.exports.startServer = startServer;
 module.exports.stopServer = stopServer;
