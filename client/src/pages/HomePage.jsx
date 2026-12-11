@@ -17,6 +17,7 @@ import {
 } from '@mui/material';
 import { DataGrid } from '@mui/x-data-grid';
 import { NavLink, useNavigate } from 'react-router-dom';
+import SchoolSearchMap from '../components/SchoolSearchMap';
 
 import {
   API_BASE,
@@ -195,6 +196,8 @@ export default function HomePage() {
           {error}
         </Alert>
       )}
+
+      <SchoolSearchMap rows={rows} loading={loading} />
 
       <Box sx={{ width: '100%' }}>
         <DataGrid

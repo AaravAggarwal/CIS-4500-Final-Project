@@ -68,7 +68,7 @@ const searchSchools = async function(req, res) {
 
   try {
     const data = await connection.query(`
-      SELECT s.name, s.zip_code, z.state,
+      SELECT s.nces_sch_id, s.name, s.zip_code, z.state,
              h.zillow_home_value_index AS home_value,
              r.rating AS school_ratings
       FROM schools s
