@@ -13,6 +13,7 @@ import { fetchSchoolLocations, fetchZipAreas } from '../helpers/mapGeography';
 
 const USA_CENTER = [39.8, -98.6];
 const SCHOOL_ZOOM = 10;
+const MAX_PINS_WITHOUT_ZOOM = 250;
 const EMPTY = [];
 const SCHOOL_ICON = icon({
   iconUrl, iconRetinaUrl, shadowUrl, iconSize: [25, 41], iconAnchor: [12, 41],
@@ -81,7 +82,7 @@ function SchoolPins({ points, schoolRows, visible }) {
   const [viewport, setViewport] = useState(() => ({ zoom: map.getZoom(), bounds: map.getBounds() }));
   useMapEvents({ moveend: () => setViewport({ zoom: map.getZoom(), bounds: map.getBounds() }) });
 
-  if (!visible || viewport.zoom < SCHOOL_ZOOM) return null;
+  if (!visible || (points.length > MAX_PINS_WITHOUT_ZOOM && viewport.zoom < SCHOOL_ZOOM)) return null;
   return points.filter(({ latitude, longitude }) => viewport.bounds.contains([latitude, longitude]))
     .map(({ id, latitude, longitude }) => {
       const school = schoolRows.get(id);
@@ -99,7 +100,7 @@ function SchoolPins({ points, schoolRows, visible }) {
     });
 }
 
-export default function SchoolSearchMap({ rows, loading }) {
+export default function SchoolSearchMap({ rows, loading, searchFailed }) {
   const [layer, setLayer] = useState('value');
   const [showSchools, setShowSchools] = useState(true);
   const zips = useMemo(() => summarizeZips(rows), [rows]);
@@ -116,7 +117,7 @@ export default function SchoolSearchMap({ rows, loading }) {
     <Paper component="section" aria-labelledby="search-map-title" variant="outlined" sx={{ mb: 3, p: 2 }}>
       <Typography id="search-map-title" variant="h6" fontWeight={700}>ZIP areas and schools</Typography>
       <Typography variant="body2" color="text.secondary">
-        Search to shade matching ZIP areas. Zoom in to see individual schools.
+        Click a shaded ZIP area or school pin for details. Zoom in to separate nearby pins.
       </Typography>
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ my: 1.5, alignItems: { sm: 'center' } }}>
         <ToggleButtonGroup size="small" exclusive value={layer} onChange={(_, next) => next && setLayer(next)} aria-label="ZIP shading">
@@ -163,7 +164,10 @@ export default function SchoolSearchMap({ rows, loading }) {
       <Typography variant="caption" color="text.secondary" component="p" aria-live="polite">
         {loading || areas.pending || schools.pending
           ? 'Loading map results…'
-          : rows.length > 0 && `${areas.features.length} of ${zips.size} ZIP areas and ${schools.features.length} of ${schoolRows.size} schools mapped. `}
+          : rows.length > 0
+            ? `${areas.features.length} of ${zips.size} ZIP areas and ${schools.features.length} of ${schoolRows.size} schools mapped. `
+            : searchFailed ? 'School search could not load. Try Search again. ' : 'No schools match these filters. '}
+        {showSchools && schools.features.length > MAX_PINS_WITHOUT_ZOOM && 'Zoom in to show school pins for this search. '}
         Boundaries: <a href="https://tigerweb.geo.census.gov/tigerweb/">Census ZCTAs</a> (approximate ZIP areas).
         {' '}School locations: <a href="https://nces.ed.gov/programs/edge/Geographic/SchoolLocations">NCES EDGE</a>.
       </Typography>

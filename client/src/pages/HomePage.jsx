@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Alert,
   Box,
@@ -28,58 +28,74 @@ import {
   unwrapRows,
 } from '../helpers/formatter';
 
+const DEFAULT_FILTERS = { state: 'PA', maxHomeValue: 500000, minRating: 60 };
+
 export default function HomePage() {
   const navigate = useNavigate();
 
   const [zipInput, setZipInput] = useState('');
-  const [stateCode, setStateCode] = useState('PA');
-  const [maxHomeValue, setMaxHomeValue] = useState(500000);
-  const [minRating, setMinRating] = useState(60);
+  const [stateCode, setStateCode] = useState(DEFAULT_FILTERS.state);
+  const [maxHomeValue, setMaxHomeValue] = useState(DEFAULT_FILTERS.maxHomeValue);
+  const [minRating, setMinRating] = useState(DEFAULT_FILTERS.minRating);
 
   const [rows, setRows] = useState([]);
   const [pageSize, setPageSize] = useState(10);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  const [searchFilters, setSearchFilters] = useState(DEFAULT_FILTERS);
+  const [loading, setLoading] = useState(true);
+  const [zipError, setZipError] = useState('');
+  const [searchError, setSearchError] = useState('');
 
   const handleZipJump = (e) => {
     e.preventDefault();
     const zip = zipInput.trim();
     if (!isValidZip(zip)) {
-      setError('Please enter a valid 5-digit ZIP code.');
+      setZipError('Please enter a valid 5-digit ZIP code.');
       return;
     }
-    setError('');
+    setZipError('');
     navigate(`/zip/${zip}`);
   };
 
-  const handleSearch = async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const params = new URLSearchParams({
-        state: stateCode,
-        maxHomeValue: String(maxHomeValue),
-        minRating: String(minRating),
-      });
-      const res = await fetch(`${API_BASE}/schools/search?${params.toString()}`);
-      if (!res.ok) throw new Error(`Request failed (${res.status})`);
-      const json = await res.json();
-      const data = unwrapRows(json).map((row, idx) => ({
-        id: row.nces_sch_id || `${row.zip_code}-${row.name}-${idx}`,
-        name: row.name,
-        zip_code: row.zip_code,
-        state: row.state,
-        home_value: row.home_value !== null ? Number(row.home_value) : null,
-        rating: row.rating ?? row.school_ratings ?? null,
-        nces_sch_id: row.nces_sch_id || null,
-      }));
-      setRows(data);
-    } catch (err) {
-      setError(err.message || 'Failed to fetch schools.');
-      setRows([]);
-    } finally {
-      setLoading(false);
+  useEffect(() => {
+    const controller = new AbortController();
+
+    async function loadResults() {
+      setLoading(true);
+      setSearchError('');
+      try {
+        const params = new URLSearchParams(searchFilters);
+        const res = await fetch(`${API_BASE}/schools/search?${params.toString()}`, {
+          signal: controller.signal,
+        });
+        if (!res.ok) throw new Error(`Request failed (${res.status})`);
+        const json = await res.json();
+        if (controller.signal.aborted) return;
+        const data = unwrapRows(json).map((row, idx) => ({
+          id: row.nces_sch_id || `${row.zip_code}-${row.name}-${idx}`,
+          name: row.name,
+          zip_code: row.zip_code,
+          state: row.state,
+          home_value: row.home_value !== null ? Number(row.home_value) : null,
+          rating: row.rating ?? row.school_ratings ?? null,
+          nces_sch_id: row.nces_sch_id || null,
+        }));
+        setRows(data);
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        setSearchError(err.message || 'Failed to fetch schools.');
+        setRows([]);
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
     }
+
+    loadResults();
+    return () => controller.abort();
+  }, [searchFilters]);
+
+  const handleSearch = () => {
+    setZipError('');
+    setSearchFilters({ state: stateCode, maxHomeValue, minRating });
   };
 
   const columns = [
@@ -191,13 +207,13 @@ export default function HomePage() {
         </Grid>
       </Grid>
 
-      {error && (
+      {(zipError || searchError) && (
         <Alert severity="error" sx={{ mb: 2 }}>
-          {error}
+          {zipError || searchError}
         </Alert>
       )}
 
-      <SchoolSearchMap rows={rows} loading={loading} />
+      <SchoolSearchMap rows={rows} loading={loading} searchFailed={Boolean(searchError)} />
 
       <Box sx={{ width: '100%' }}>
         <DataGrid
