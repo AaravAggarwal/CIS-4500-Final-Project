@@ -1,7 +1,7 @@
 const { Pool, types } = require('pg');
 const config = require('./config');
 
-// PostgreSQL returns BIGINT and NUMERIC values as strings by default.
+// Keep counts and ratings numeric and dates in YYYY-MM-DD format.
 types.setTypeParser(20, value => parseInt(value, 10));
 types.setTypeParser(1700, value => parseFloat(value));
 types.setTypeParser(1082, value => value);
@@ -128,23 +128,14 @@ const zipcodes = async function(req, res) {
 
   try {
     const data = await connection.query(`
-      WITH school_summary AS (
-        SELECT s.zip_code, COUNT(*) AS num_schools,
-               ROUND(AVG(r.rating), 2) AS avg_rating
-        FROM schools s
-        LEFT JOIN school_ratings r ON r.nces_sch_id = s.nces_sch_id
-          AND r.school_year = (SELECT MAX(school_year) FROM school_ratings)
-        WHERE s.zip_code IN ($1, $2)
-        GROUP BY s.zip_code
-      )
       SELECT z.zip_code, z.state,
              h.zillow_home_value_index AS home_value,
              COALESCE(s.num_schools, 0) AS num_schools,
-             s.avg_rating
+             ROUND(s.avg_rating, 2) AS avg_rating
       FROM zip_codes z
       LEFT JOIN home_values h ON h.zip_code = z.zip_code
         AND h.observation_date = (SELECT MAX(observation_date) FROM home_values)
-      LEFT JOIN school_summary s ON s.zip_code = z.zip_code
+      LEFT JOIN zip_school_summary_mv s ON s.zip_code = z.zip_code
       WHERE z.zip_code IN ($1, $2)
       ORDER BY CASE WHEN z.zip_code = $1 THEN 0 ELSE 1 END
     `, [zip1, zip2]);
@@ -164,6 +155,7 @@ const homeValueHistory = async function(req, res) {
   }
 
   try {
+    // A ZIP can exist without any home value records.
     const zip = await connection.query(`
       SELECT 1
       FROM zip_codes
@@ -255,30 +247,9 @@ const getSchoolRatingHistory = async function(req, res) {
 const getTopMetroAreas = async function(req, res) {
   try {
     const data = await connection.query(`
-      WITH metro_home_values AS (
-        SELECT m.metro_area, COUNT(*) AS num_zips,
-               AVG(h.zillow_home_value_index) AS avg_home_value
-        FROM metro_areas m
-        JOIN home_values h ON h.zip_code = m.zip_code
-        WHERE h.observation_date = (SELECT MAX(observation_date) FROM home_values)
-        GROUP BY m.metro_area
-      ),
-      metro_ratings AS (
-        SELECT m.metro_area, AVG(r.rating) AS avg_rating
-        FROM metro_areas m
-        JOIN schools s ON s.zip_code = m.zip_code
-        JOIN school_ratings r ON r.nces_sch_id = s.nces_sch_id
-        WHERE r.school_year = (SELECT MAX(school_year) FROM school_ratings)
-          AND r.rating IS NOT NULL
-        GROUP BY m.metro_area
-        HAVING COUNT(*) >= 3
-      )
-      SELECT r.metro_area, COALESCE(h.num_zips, 0) AS num_zips,
-             ROUND(h.avg_home_value, 0) AS avg_home_value,
-             ROUND(r.avg_rating, 2) AS avg_rating
-      FROM metro_ratings r
-      LEFT JOIN metro_home_values h ON h.metro_area = r.metro_area
-      ORDER BY r.avg_rating DESC, r.metro_area
+      SELECT metro_area, num_zips, avg_home_value, avg_rating
+      FROM top_metros_mv
+      ORDER BY sort_avg_rating DESC, metro_area
     `);
 
     return res.json(data.rows);
@@ -291,22 +262,15 @@ const getTopMetroAreas = async function(req, res) {
 const getBestZipsByState = async function(req, res) {
   try {
     const data = await connection.query(`
-      WITH zip_scores AS (
-        SELECT z.state, z.zip_code, AVG(r.rating) AS avg_rating
-        FROM zip_codes z
-        JOIN schools s ON s.zip_code = z.zip_code
-        JOIN school_ratings r ON r.nces_sch_id = s.nces_sch_id
-        WHERE r.school_year = (SELECT MAX(school_year) FROM school_ratings)
-          AND r.rating IS NOT NULL
-        GROUP BY z.state, z.zip_code
-      ),
-      ranked_zips AS (
-        SELECT state, zip_code, avg_rating,
+      WITH ranked_zips AS (
+        SELECT z.state, z.zip_code, s.avg_rating,
                RANK() OVER (
-                 PARTITION BY state
-                 ORDER BY avg_rating DESC
+                 PARTITION BY z.state
+                 ORDER BY s.avg_rating DESC
                ) AS place
-        FROM zip_scores
+        FROM zip_codes z
+        JOIN zip_school_summary_mv s ON s.zip_code = z.zip_code
+        WHERE s.num_rated_schools > 0
       )
       SELECT z.state, z.zip_code, ROUND(z.avg_rating, 2) AS avg_rating,
              h.zillow_home_value_index AS home_value
@@ -327,21 +291,28 @@ const getBestZipsByState = async function(req, res) {
 const getZipsBeatingMetroAvg = async function(req, res) {
   try {
     const data = await connection.query(`
-      SELECT m.metro_area, s.zip_code, ROUND(AVG(r.rating), 2) AS zip_avg
-      FROM metro_areas m
-      JOIN schools s ON s.zip_code = m.zip_code
-      JOIN school_ratings r ON r.nces_sch_id = s.nces_sch_id
-      WHERE r.school_year = (SELECT MAX(school_year) FROM school_ratings)
-      GROUP BY m.metro_area, s.zip_code
-      HAVING AVG(r.rating) > (
-        SELECT AVG(r2.rating)
-        FROM metro_areas m2
-        JOIN schools s2 ON s2.zip_code = m2.zip_code
-        JOIN school_ratings r2 ON r2.nces_sch_id = s2.nces_sch_id
-        WHERE m2.metro_area = m.metro_area
-          AND r2.school_year = (SELECT MAX(school_year) FROM school_ratings)
+      WITH latest_metro_school_ratings AS (
+        SELECT m.metro_area, s.zip_code, r.rating
+        FROM metro_areas m
+        JOIN schools s ON s.zip_code = m.zip_code
+        JOIN school_ratings r ON r.nces_sch_id = s.nces_sch_id
+        WHERE r.school_year = (SELECT MAX(school_year) FROM school_ratings)
+      ),
+      zip_averages AS (
+        SELECT metro_area, zip_code, AVG(rating) AS avg_rating
+        FROM latest_metro_school_ratings
+        GROUP BY metro_area, zip_code
+      ),
+      metro_averages AS (
+        SELECT metro_area, AVG(rating) AS avg_rating
+        FROM latest_metro_school_ratings
+        GROUP BY metro_area
       )
-      ORDER BY m.metro_area, AVG(r.rating) DESC, s.zip_code
+      SELECT z.metro_area, z.zip_code, ROUND(z.avg_rating, 2) AS zip_avg
+      FROM zip_averages z
+      JOIN metro_averages m ON m.metro_area = z.metro_area
+      WHERE z.avg_rating > m.avg_rating
+      ORDER BY z.metro_area, z.avg_rating DESC, z.zip_code
     `);
 
     return res.json(data.rows);
